@@ -9,7 +9,7 @@ from AnnotatorCore import setoncokbbaseurl
 from AnnotatorCore import setoncokbapitoken
 from AnnotatorCore import readCancerTypes
 from AnnotatorCore import validate_oncokb_token
-from AnnotatorCore import validate_tumor_types, TumorTypeValidationError
+from AnnotatorCore import OncoKBAPIError
 from AnnotatorCore import process_cna_data
 from AnnotatorCore import CNA_FILE_FORMAT_GISTIC
 
@@ -32,8 +32,6 @@ def main(argv):
             '     1) ONCOTREE_CODE in clinical data file\n'
             '     2) ONCOTREE_CODE exist in MAF\n'
             '     3) default tumor type (-t)\n'
-            'Nonempty tumor types are validated against the OncoTree release reported by OncoKB.\n'
-            'Unknown types or unavailable validation metadata stop before output is written (exit 2).\n'
             '  We do not annotate Gain and Loss by default, add -z to include the analysis. See https://github.com/oncokb/oncokb-annotator/issues/51 for more information.\n'
             '  Default OncoKB base url is https://www.oncokb.org'
         )
@@ -62,12 +60,6 @@ def main(argv):
 
     validate_oncokb_token()
 
-    try:
-        validate_tumor_types(argv.input_file, argv.default_cancer_type, cancertypemap, argv.cna_file_format.lower())
-    except TumorTypeValidationError as error:
-        log.error(str(error))
-        sys.exit(2)
-
     log.info('annotating %s ...' % argv.input_file)
     process_cna_data(argv.input_file, argv.output_file, argv.previous_result_file, argv.default_cancer_type, cancertypemap, argv.include_descriptions, argv.annotate_gain_loss, argv.cna_file_format.lower())
 
@@ -91,4 +83,8 @@ if __name__ == "__main__":
     parser.set_defaults(func=main)
 
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except OncoKBAPIError as error:
+        log.error(str(error))
+        sys.exit(2)

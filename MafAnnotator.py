@@ -10,7 +10,7 @@ from AnnotatorCore import setoncokbbaseurl
 from AnnotatorCore import setoncokbapitoken
 from AnnotatorCore import readCancerTypes
 from AnnotatorCore import validate_oncokb_token
-from AnnotatorCore import validate_tumor_types, TumorTypeValidationError
+from AnnotatorCore import OncoKBAPIError
 from AnnotatorCore import processalterationevents
 from AnnotatorCore import QueryType
 from AnnotatorCore import ReferenceGenome
@@ -55,8 +55,6 @@ def main(argv):
             '    1) ONCOTREE_CODE in clinical data file\n'
             '    2) ONCOTREE_CODE exist in MAF\n'
             '    3) default tumor type (-t)\n'
-            'Nonempty tumor types are validated against the OncoTree release reported by OncoKB.\n'
-            'Unknown types or unavailable validation metadata stop before output is written (exit 2).\n'
             'Query type only allows the following values (case-insensitive):\n'
             '    - HGVSp_Short\n'
             '      It reads from column HGVSp_Short or Alteration\n'
@@ -124,12 +122,6 @@ def main(argv):
 
     validate_oncokb_token()
 
-    try:
-        validate_tumor_types(argv.input_file, argv.default_cancer_type, cancertypemap)
-    except TumorTypeValidationError as error:
-        log.error(str(error))
-        sys.exit(2)
-
     processalterationevents(argv.input_file, argv.output_file, argv.previous_result_file, argv.default_cancer_type,
                             cancertypemap, argv.annotate_hotspots, user_input_query_type, default_reference_genome,
                             argv.include_descriptions)
@@ -156,4 +148,8 @@ if __name__ == "__main__":
     parser.set_defaults(func=main)
 
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except OncoKBAPIError as error:
+        log.error(str(error))
+        sys.exit(2)
