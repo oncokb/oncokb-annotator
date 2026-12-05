@@ -10,6 +10,7 @@ from AnnotatorCore import setoncokbbaseurl
 from AnnotatorCore import setoncokbapitoken
 from AnnotatorCore import readCancerTypes
 from AnnotatorCore import validate_oncokb_token
+from AnnotatorCore import OncoKBAPIError
 from AnnotatorCore import processalterationevents
 from AnnotatorCore import QueryType
 from AnnotatorCore import ReferenceGenome
@@ -147,4 +148,8 @@ if __name__ == "__main__":
     parser.set_defaults(func=main)
 
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except OncoKBAPIError as error:
+        log.error(str(error))
+        sys.exit(2)

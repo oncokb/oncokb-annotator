@@ -46,6 +46,18 @@ pip install -r requirements/common.txt -r requirements/pip2.7.txt
 ## Usage
 Example input files are under [data](data). An example script is here: [example.sh](example.sh)
 
+### Annotation request errors
+
+Cancer types are interpreted by the selected OncoKB server. Annotator does not
+contact OncoTree or download a second vocabulary to validate them. An omitted
+cancer type keeps the existing warning and annotation behavior.
+
+If the server rejects an annotation request with HTTP 400 or 422, the command
+reports the server's error and exits with status 2. It does not repeat a rejected
+batch as individual GET requests. This depends on validation supported by the
+selected server; it does not add validation to older OncoKB servers. If the error
+occurs after output has started, discard the incomplete output before retrying.
+
 ### MAF
 Annotates variants in MAF(https://docs.gdc.cancer.gov/Data/File_Formats/MAF_Format/) with OncoKB™ annotation. Supports both python2 and python3.  
 Get more details on the command line using `python MafAnnotator.py -h`.  

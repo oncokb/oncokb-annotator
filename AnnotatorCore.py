@@ -352,14 +352,34 @@ def requests_retry_session(
     return session
 
 
+class OncoKBAPIError(ValueError):
+    """An annotation request rejected by the selected OncoKB server."""
+
+
+def check_annotation_response(response):
+    # A rejected input will also fail as an individual GET. Surface the server's
+    # validation error instead of retrying the batch one row at a time.
+    if response.status_code in (400, 422):
+        message = response.reason or 'Invalid annotation request'
+        try:
+            payload = response.json()
+            if isinstance(payload, dict):
+                message = payload.get('detail') or payload.get('message') or payload.get('error') or message
+        except ValueError:
+            pass
+        raise OncoKBAPIError('OncoKB rejected the annotation request (HTTP %s): %s' %
+                             (response.status_code, message))
+    return response
+
+
 def makeoncokbpostrequest(url, body):
     headers = {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer %s' % oncokb_api_bearer_token
     }
-    return requests_retry_session(allowed_methods=["POST"]).post(url, headers=headers,
-                                                                 data=json.dumps(body, default=lambda o: o.__dict__),
-                                                                 timeout=REQUEST_TIMEOUT)
+    response = requests_retry_session(allowed_methods=["POST"]).post(
+        url, headers=headers, data=json.dumps(body, default=lambda o: o.__dict__), timeout=REQUEST_TIMEOUT)
+    return check_annotation_response(response) if '/annotate/' in url else response
 
 
 def makeoncokbgetrequest(url):
@@ -367,7 +387,8 @@ def makeoncokbgetrequest(url):
         'Content-Type': 'application/json',
         'Authorization': 'Bearer %s' % oncokb_api_bearer_token
     }
-    return requests_retry_session(allowed_methods=["HEAD", "GET"]).get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+    response = requests_retry_session(allowed_methods=["HEAD", "GET"]).get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+    return check_annotation_response(response) if '/annotate/' in url else response
 
 
 _3dhotspots = None
