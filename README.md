@@ -161,6 +161,10 @@ python ${FILE_NAME.py} -i ${INPUT_FILE} -o ${OUTPUT_FILE} -b ${ONCOKB_API_TOKEN}
 For `MafAnnotator.py`, use `Mutation_Status` in the input MAF to control germline vs. somatic annotation per row.
 
 
+## Incomplete annotation responses
+
+MafAnnotator, FusionAnnotator, StructuralVariantAnnotator and CnaAnnotator expect one result per submitted query, including any explicit null placeholders. If a successful HTTP response contains too few or too many results, the command exits with status 2. It leaves the previous output file intact. Use a regular file for output and allow room for a temporary copy in the same directory.
+
 ## Columns added
 ### MafAnnotator/CnaAnnotator/StructuralVariantAnnotator/FusionAnnotator
 | Column                      | Conditions                                         | Possible Values                                                                                                                                                                     | Description                                                                                                                                                                                                                      |
