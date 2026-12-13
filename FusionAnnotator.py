@@ -37,6 +37,7 @@ def main(argv):
             '     1) ONCOTREE_CODE in clinical data file\n'
             '     2) ONCOTREE_CODE exist in Fusion\n'
             '     3) default tumor type (-t)\n'
+            '  --tumor-type-audit: Include the effective tumor type and its source in the output.\n'
             '  Default OncoKB base url is https://www.oncokb.org'
         )
         sys.exit()
@@ -67,7 +68,7 @@ def main(argv):
     validate_oncokb_token()
 
     log.info('annotating %s ...' % argv.input_file)
-    process_fusion(argv.input_file, argv.output_file, argv.previous_result_file, argv.default_cancer_type, cancertypemap, argv.structural_variant_name_format, argv.include_descriptions)
+    process_fusion(argv.input_file, argv.output_file, argv.previous_result_file, argv.default_cancer_type, cancertypemap, argv.structural_variant_name_format, argv.include_descriptions, tumor_type_audit=getattr(argv, 'tumor_type_audit', False))
 
     log.info('done!')
 
@@ -87,6 +88,7 @@ if __name__ == "__main__":
     parser.add_argument('-b', dest='oncokb_api_bearer_token', default='', type=str)
     parser.add_argument('-r', dest='structural_variant_name_format', default=None, type=str)
     parser.add_argument('-d', dest='include_descriptions', action="store_true", default=False)
+    parser.add_argument('--tumor-type-audit', action='store_true')
     parser.set_defaults(func=main)
 
     args = parser.parse_args()
