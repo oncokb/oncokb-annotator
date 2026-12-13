@@ -144,3 +144,13 @@ def test_individual_cna_skipped_and_unspecified(tmp_path, monkeypatch, requests_
         'private-id': 'skipped', 'other': 'unspecified'}
     assert all(row['ONCOKB_TUMOR_TYPE'] == '' for row in rows)
     assert 'overrides' not in caplog.text
+    assert 'private-id' not in caplog.text
+
+
+def test_incomplete_gistic_does_not_log_sample_names(tmp_path, monkeypatch, requests_sent, caplog):
+    text = 'Hugo_Symbol\tother\tprivate-id\nKIT\t2\n'
+    with caplog.at_level(logging.INFO):
+        row, = run_cli(tmp_path, monkeypatch, 'Cna', text, ['--tumor-type-audit'])
+    assert row['ONCOKB_TUMOR_TYPE_SOURCE'] == 'unspecified'
+    assert 'data row 1, column 3' in caplog.text
+    assert 'private-id' not in caplog.text

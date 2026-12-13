@@ -1423,18 +1423,13 @@ def process_gistic_data(outf, gistic_data_file, defaultCancerType, cancerTypeMap
     with open(gistic_data_file, DEFAULT_READ_FILE_MODE) as infile:
         reader = csv.reader(infile, delimiter='\t')
         headers = readheaders(reader)
-        samples = []
         rawsamples = []
         if headers["length"] != 0:
             startofsamples = getfirstcolumnofsampleingisticdata(headers['^-$'].split('\t'))
             rawsamples = headers['^-$'].split('\t')[startofsamples:]
-        for rs in rawsamples:
-            samples.append(rs)
 
-        if defaultCancerType == '' and not set(cancerTypeMap.keys()).issuperset(set(samples)):
-            log.info(
-                "Cancer type for all samples should be defined for a more accurate result\nsamples in cna file: %s\n" % (
-                    samples))
+        if not defaultCancerType and not set(rawsamples).issubset(cancerTypeMap):
+            log.info("Cancer type is missing for one or more samples in the CNA file.")
 
         i = 0
         rows = []
@@ -1452,7 +1447,7 @@ def process_gistic_data(outf, gistic_data_file, defaultCancerType, cancerTypeMap
             for rawsample in rawsamples:
                 if rawsample in headers:
                     if len(row) <= headers[rawsample]:
-                        log.warning('No CNA specified for ' + row[0] + ' ' + rawsample)
+                        log.warning("No CNA specified on data row %s, column %s", i, headers[rawsample] + 1)
                         continue
                     cna_type = get_cna(row[headers[rawsample]], annotate_gain_loss)
                     if cna_type is not None:
@@ -1515,9 +1510,9 @@ def process_individual_cna_file(outf, cna_data_file, defaultCancerType, cancerTy
                 outf.write('\t'.join(row))
                 outf.write('\n')
                 if not hugo:
-                    log.warning("Gene is not specified for row " + str(row))
+                    log.warning("Gene is not specified on data row %s", i)
                 if not cna_type:
-                    log.warning("CNA is not specified for row " + str(row))
+                    log.warning("CNA is not specified on data row %s", i)
         return row_headers, rows, queries
 
 
