@@ -1,5 +1,8 @@
 #!/usr/bin/env python
 import datetime
+import tempfile
+from contextlib import contextmanager
+from functools import wraps
 import json
 import csv
 import sys
@@ -428,9 +431,54 @@ def replace_all(hgvs):
     return pattern.sub(lambda m: conversiondict[m.group().capitalize()], hgvs)
 
 
+class AnnotationResponseError(ValueError):
+    """A batch cannot be mapped back to the submitted queries."""
+
+
+def annotation_results(response, queries):
+    try:
+        results = response.json()
+    except ValueError:
+        raise AnnotationResponseError("Invalid JSON in OncoKB annotation response") from None
+    if not isinstance(results, list):
+        raise AnnotationResponseError("Expected a list of OncoKB annotation results")
+    if len(results) != len(queries):
+        raise AnnotationResponseError("Expected %d OncoKB annotation results, received %d" %
+                                      (len(queries), len(results)))
+    return results
+
+
+def handle_annotation_errors(main):
+    @wraps(main)
+    def run(argv):
+        try:
+            return main(argv)
+        except AnnotationResponseError as error:
+            log.error("%s. Output was not updated.", error)
+            sys.exit(2)
+    return run
+
+
+@contextmanager
+def annotation_output(outfile):
+    """Publish the complete file only after every batch succeeds."""
+    outfile = os.path.realpath(outfile)
+    if os.path.exists(outfile) and not os.path.isfile(outfile):
+        raise ValueError("Annotation output must be a regular file")
+    directory = os.path.dirname(outfile)
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        path = os.path.join(staging, 'annotations.tsv')
+        with open(path, 'w', 1000) as output:
+            yield output
+        if os.path.isfile(outfile):
+            # Preserve restrictions on an existing results file.
+            os.chmod(path, os.stat(outfile).st_mode & 0o777)
+        os.replace(path, outfile)
+
+
 def append_annotation_to_file(outf, ncols, rows, annotations):
     if len(rows) != len(annotations):
-        log.error('The length of the rows and annotations do not match')
+        raise AnnotationResponseError('The length of the rows and annotations do not match')
 
     for index, annotation in enumerate(annotations):
         row = rows[index]
@@ -651,8 +699,7 @@ def processalterationevents(eventfile, outfile, previousoutfile, defaultCancerTy
         init_3d_hotspots()
     if os.path.isfile(previousoutfile):
         cacheannotated(previousoutfile, defaultCancerType, cancerTypeMap)
-    outf = open(outfile, 'w+', 1000)
-    with open(eventfile, DEFAULT_READ_FILE_MODE) as infile:
+    with annotation_output(outfile) as outf, open(eventfile, DEFAULT_READ_FILE_MODE) as infile:
         reader = csv.reader(infile, delimiter='\t')
 
         headers = readheaders(reader)
@@ -699,8 +746,6 @@ def processalterationevents(eventfile, outfile, previousoutfile, defaultCancerTy
             newncols = append_headers(outf, newncols, include_descriptions, True, mutation_status)
             process_genomic_change(reader, outf, headers, ncols, newncols, defaultCancerType, cancerTypeMap,
                                    annotatehotspots, default_reference_genome, include_descriptions, mutation_status)
-
-    outf.close()
 
 
 def get_cell_content(row, index, return_empty_string=False):
@@ -1124,8 +1169,7 @@ def processalterationevents_mixed(eventfile, outfile, previousoutfile, defaultCa
     if os.path.isfile(previousoutfile):
         cacheannotated(previousoutfile, defaultCancerType, cancerTypeMap)
 
-    outf = open(outfile, 'w+', 1000)
-    with open(eventfile, DEFAULT_READ_FILE_MODE) as infile:
+    with annotation_output(outfile) as outf, open(eventfile, DEFAULT_READ_FILE_MODE) as infile:
         reader = csv.reader(infile, delimiter='\t')
 
         headers = readheaders(reader)
@@ -1201,8 +1245,6 @@ def processalterationevents_mixed(eventfile, outfile, previousoutfile, defaultCa
         for row_output in rows_to_write:
             append_annotation_to_file(outf, ncols + newncols, [row_output['row']], [row_output['annotation']])
 
-    outf.close()
-
 
 def getgenesfromfusion(fusion, nameregex=None):
     GENES_REGEX = r"([A-Za-z\d]+-[A-Za-z\d]+)" if nameregex is None else nameregex
@@ -1223,8 +1265,7 @@ def getgenesfromfusion(fusion, nameregex=None):
 def process_fusion(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMap, nameregex, include_descriptions):
     if os.path.isfile(previousoutfile):
         cacheannotated(previousoutfile, defaultCancerType, cancerTypeMap)
-    outf = open(outfile, 'w+')
-    with open(svdata, DEFAULT_READ_FILE_MODE) as infile:
+    with annotation_output(outfile) as outf, open(svdata, DEFAULT_READ_FILE_MODE) as infile:
         reader = csv.reader(infile, delimiter='\t')
 
         headers = readheaders(reader)
@@ -1287,14 +1328,12 @@ def process_fusion(svdata, outfile, previousoutfile, defaultCancerType, cancerTy
         if len(queries) > 0:
             annotations = pull_structural_variant_info(queries, include_descriptions)
             append_annotation_to_file(outf, newcols, rows, annotations)
-    outf.close()
 
 
 def process_sv(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMap, include_descriptions):
     if os.path.isfile(previousoutfile):
         cacheannotated(previousoutfile, defaultCancerType, cancerTypeMap)
-    outf = open(outfile, 'w+')
-    with open(svdata, DEFAULT_READ_FILE_MODE) as infile:
+    with annotation_output(outfile) as outf, open(svdata, DEFAULT_READ_FILE_MODE) as infile:
         reader = csv.reader(infile, delimiter='\t')
 
         headers = readheaders(reader)
@@ -1368,7 +1407,6 @@ def process_sv(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMa
         if len(queries) > 0:
             annotations = pull_structural_variant_info(queries, include_descriptions)
             append_annotation_to_file(outf, newcols, rows, annotations)
-    outf.close()
 
 
 def get_cna(cell_value, annotate_gain_loss=False):
@@ -1494,30 +1532,24 @@ def process_cna_data(cnafile, outfile, previousoutfile, defaultCancerType, cance
         log.error('The CNA file format is not supported, only gistic or individual can be used ')
         return
 
-    outf = open(outfile, 'w+', 1000)
+    with annotation_output(outfile) as outf:
+        if cna_format == CNA_FILE_FORMAT_GISTIC:
+            headers, rows, queries = process_gistic_data(outf, cnafile, defaultCancerType, cancerTypeMap,
+                                                         annotate_gain_loss, include_descriptions)
+        else:
+            headers, rows, queries = process_individual_cna_file(outf, cnafile, defaultCancerType, cancerTypeMap,
+                                                                 annotate_gain_loss, include_descriptions)
 
-    headers = []
-    rows = []
-    queries = []
-    if cna_format == CNA_FILE_FORMAT_GISTIC:
-        headers, rows, queries = process_gistic_data(outf, cnafile, defaultCancerType, cancerTypeMap,
-                                                     annotate_gain_loss, include_descriptions)
-    else:
-        headers, rows, queries = process_individual_cna_file(outf, cnafile, defaultCancerType, cancerTypeMap,
-                                                             annotate_gain_loss, include_descriptions)
+        ncols = len(headers)
 
-    ncols = len(headers)
-
-    i = 0
-    while len(rows) > 0:
-        i += POST_QUERIES_THRESHOLD
-        log.info(i)
-        rows_sec, rows = rows[:POST_QUERIES_THRESHOLD], rows[POST_QUERIES_THRESHOLD:]
-        queries_sec, queries = queries[:POST_QUERIES_THRESHOLD], queries[POST_QUERIES_THRESHOLD:]
-        annotations = pull_cna_info(queries_sec, include_descriptions)
-        append_annotation_to_file(outf, ncols, rows_sec, annotations)
-
-    outf.close()
+        i = 0
+        while len(rows) > 0:
+            i += POST_QUERIES_THRESHOLD
+            log.info(i)
+            rows_sec, rows = rows[:POST_QUERIES_THRESHOLD], rows[POST_QUERIES_THRESHOLD:]
+            queries_sec, queries = queries[:POST_QUERIES_THRESHOLD], queries[POST_QUERIES_THRESHOLD:]
+            annotations = pull_cna_info(queries_sec, include_descriptions)
+            append_annotation_to_file(outf, ncols, rows_sec, annotations)
 
 
 def getfirstcolumnofsampleingisticdata(headers):
@@ -2038,7 +2070,7 @@ def pull_protein_change_info(queries, include_descriptions, annotate_hotspot, mu
         raise Exception('unauthorized')
     annotation = []
     if response.status_code == 200:
-        annotation = response.json()
+        annotation = annotation_results(response, queries)
     else:
         for query in queries:
             params = {
@@ -2080,7 +2112,7 @@ def pull_hgvsg_info(queries, include_descriptions, annotate_hotspot, mutation_st
         raise Exception('unauthorized')
     annotation = []
     if response.status_code == 200:
-        annotation = response.json()
+        annotation = annotation_results(response, queries)
     else:
         for query in queries:
             geturl = build_get_url(url, {
@@ -2115,7 +2147,7 @@ def pull_hgvsc_info(queries, include_descriptions, annotate_hotspot, mutation_st
         raise Exception('unauthorized')
     annotation = []
     if response.status_code == 200:
-        annotation = response.json()
+        annotation = annotation_results(response, queries)
     else:
         for query in queries:
             params = {
@@ -2160,7 +2192,7 @@ def pull_genomic_change_info(queries, include_descriptions, annotate_hotspot, mu
             raise Exception('unauthorized')
         api_annotations = []
         if response.status_code == 200:
-            api_annotations = response.json()
+            api_annotations = annotation_results(response, valid_queries)
         else:
             for query in valid_queries:
                 geturl = build_get_url(url, {
@@ -2195,7 +2227,7 @@ def pull_cna_info(queries, include_descriptions):
         raise Exception('unauthorized')
     annotation = []
     if response.status_code == 200:
-        annotation = response.json()
+        annotation = annotation_results(response, queries)
     else:
         for query in queries:
             geturl = build_get_url(url, {
@@ -2227,7 +2259,7 @@ def pull_structural_variant_info(queries, include_descriptions):
         raise Exception('unauthorized')
     annotation = []
     if response.status_code == 200:
-        annotation = response.json()
+        annotation = annotation_results(response, queries)
     else:
         for query in queries:
             geturl = build_get_url(url, {

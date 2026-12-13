@@ -4,6 +4,7 @@ import sys
 import argparse
 import logging
 
+from AnnotatorCore import handle_annotation_errors
 from AnnotatorCore import setsampleidsfileterfile
 from AnnotatorCore import setcancerhotspotsbaseurl
 from AnnotatorCore import setoncokbbaseurl
@@ -16,6 +17,7 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger('FusionAnnotator')
 
 
+@handle_annotation_errors
 def main(argv):
     if argv.help:
         log.info(
