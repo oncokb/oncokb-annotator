@@ -2451,29 +2451,53 @@ def gettreatments(evidence):
 
 
 def readCancerTypes(clinicalFile, data):
+    assignments = {}
+    first_line = {}
     with open(clinicalFile, DEFAULT_READ_FILE_MODE) as infile:
         reader = csv.reader(infile, delimiter='\t')
-        headers = readheaders(reader)
+        headers = readheaders(reader, check_duplicates=SAMPLE_HEADERS + CANCER_TYPE_HEADERS)
 
         iSample = geIndexOfHeader(headers, SAMPLE_HEADERS)
         iCancerType = geIndexOfHeader(headers, CANCER_TYPE_HEADERS)
+        if iSample < 0 or iCancerType < 0:
+            raise ValueError("Clinical file requires SAMPLE_ID or TUMOR_SAMPLE_BARCODE "
+                             "and ONCOTREE_CODE or CANCER_TYPE")
 
         for row in reader:
-            data[row[iSample]] = row[iCancerType]
+            if not row:
+                continue
+            if len(row) <= max(iSample, iCancerType) or not row[iSample].strip():
+                raise ValueError("Missing sample ID or required column on clinical line %s" % reader.line_num)
+            sample = row[iSample]
+            tumor_type = row[iCancerType].strip()
+            if tumor_type in ('', 'NULL'):
+                continue
+            if sample in assignments:
+                if assignments[sample].lower() != tumor_type.lower():
+                    raise ValueError("Conflicting tumor types for one sample on clinical lines %s and %s"
+                                     % (first_line[sample], reader.line_num))
+                continue
+            assignments[sample] = tumor_type
+            first_line[sample] = reader.line_num
 
+    data.update(assignments)
     return data
 
 
-def readheaders(reader):
+def readheaders(reader, check_duplicates=()):
     headers = {}
     headers["length"] = 0
     for row in reader:
+        if not row:
+            continue
         if not row[0].startswith("#"):
             headers["^-$"] = '\t'.join(row)  # the whole line
             headers["length"] = len(row)
             i = 0
             for h in row:
                 h = h.strip()
+                if h.upper() in check_duplicates and h.upper() in headers:
+                    raise ValueError("Duplicate clinical column: %s" % h.upper())
                 headers[h.upper()] = i
                 headers[h] = i
                 i = i + 1
