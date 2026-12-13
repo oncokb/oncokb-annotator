@@ -31,6 +31,7 @@ def main(argv):
             '     1) ONCOTREE_CODE in clinical data file\n'
             '     2) ONCOTREE_CODE exist in MAF\n'
             '     3) default tumor type (-t)\n'
+            '  --tumor-type-audit: Include the effective tumor type and its source in the output.\n'
             '  We do not annotate Gain and Loss by default, add -z to include the analysis. See https://github.com/oncokb/oncokb-annotator/issues/51 for more information.\n'
             '  Default OncoKB base url is https://www.oncokb.org'
         )
@@ -60,7 +61,8 @@ def main(argv):
     validate_oncokb_token()
 
     log.info('annotating %s ...' % argv.input_file)
-    process_cna_data(argv.input_file, argv.output_file, argv.previous_result_file, argv.default_cancer_type, cancertypemap, argv.include_descriptions, argv.annotate_gain_loss, argv.cna_file_format.lower())
+    process_cna_data(argv.input_file, argv.output_file, argv.previous_result_file, argv.default_cancer_type, cancertypemap, argv.include_descriptions, argv.annotate_gain_loss, argv.cna_file_format.lower(),
+                     tumor_type_audit=getattr(argv, 'tumor_type_audit', False))
 
     log.info('done!')
 
@@ -79,6 +81,7 @@ if __name__ == "__main__":
     parser.add_argument('-z', dest='annotate_gain_loss', action="store_true", default=False)
     parser.add_argument('-f', dest='cna_file_format', default=CNA_FILE_FORMAT_GISTIC)
     parser.add_argument('-d', dest='include_descriptions', action="store_true", default=False)
+    parser.add_argument('--tumor-type-audit', action='store_true')
     parser.set_defaults(func=main)
 
     args = parser.parse_args()

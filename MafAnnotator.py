@@ -54,6 +54,7 @@ def main(argv):
             '    1) ONCOTREE_CODE in clinical data file\n'
             '    2) ONCOTREE_CODE exist in MAF\n'
             '    3) default tumor type (-t)\n'
+            '  --tumor-type-audit: Include the effective tumor type and its source in the output.\n'
             'Query type only allows the following values (case-insensitive):\n'
             '    - HGVSp_Short\n'
             '      It reads from column HGVSp_Short or Alteration\n'
@@ -123,7 +124,7 @@ def main(argv):
 
     processalterationevents(argv.input_file, argv.output_file, argv.previous_result_file, argv.default_cancer_type,
                             cancertypemap, argv.annotate_hotspots, user_input_query_type, default_reference_genome,
-                            argv.include_descriptions)
+                            argv.include_descriptions, tumor_type_audit=getattr(argv, 'tumor_type_audit', False))
 
     log.info('done!')
 
@@ -144,6 +145,7 @@ if __name__ == "__main__":
     parser.add_argument('-q', dest='query_type', default=None, type=str)
     parser.add_argument('-r', dest='default_reference_genome', default=None, type=str)
     parser.add_argument('-d', dest='include_descriptions', action="store_true", default=False)
+    parser.add_argument('--tumor-type-audit', action='store_true')
     parser.set_defaults(func=main)
 
     args = parser.parse_args()

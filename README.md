@@ -87,6 +87,18 @@ Note: StructuralVariantAnnotator only supports somatic variants. Germline annota
 
 Get more details on the command line using `python StructuralVariantAnnotator.py -h`.
 
+### Check which tumor type was used
+
+MafAnnotator, CnaAnnotator, FusionAnnotator and StructuralVariantAnnotator warn when a clinical tumor type overrides a different value in the input row. The warning gives the data row number and omits the sample ID. It ignores case and surrounding spaces. A code and its full name can also differ, so this is a prompt to check the files.
+
+Add `--tumor-type-audit` to include two columns before the annotations. The default output columns stay the same.
+
+* `ONCOKB_TUMOR_TYPE` is the value used in the query. The original input column stays intact.
+* `ONCOKB_TUMOR_TYPE_SOURCE` can be `clinical` (sample in the clinical file), `input` (variant row), or `default` (`-t`). Blank and `NULL` values fall through to the next source. GISTIC matrices have no variant-level tumor type.
+* A blank audit value with `unspecified` means the query had no tumor type. With `skipped`, no query was prepared for that row.
+
+For example, if the variant row says `SEM` and the clinical file says `NSGCT`, the query uses `NSGCT`. The audit columns show `NSGCT` and `clinical`. Check the source records to resolve the difference.
+
 ### Clinical Data (Combine MAF+CNA+Fusion)
 You can combine all annotation on sample/patient level using the clinical data annotator.  
 

@@ -443,19 +443,44 @@ def append_annotation_to_file(outf, ncols, rows, annotations):
         outf.write(rowstr + "\n")
 
 
-def get_tumor_type_from_row(row, row_index, defaultCancerType, icancertype, cancerTypeMap, sample):
-    cancertype = defaultCancerType
-    if icancertype >= 0:
-        row_cancer_type = get_cell_content(row, icancertype)
-        if row_cancer_type is not None:
-            cancertype = row_cancer_type
-    if sample in cancerTypeMap:
-        cancertype = cancerTypeMap[sample]
-    if cancertype == "":
-        log.info(
-            "Cancer type for the sample should be defined for a more accurate result. \tLine %s" % (row_index))
-        # continue
-    return cancertype
+TUMOR_TYPE_AUDIT_HEADERS = ['ONCOKB_TUMOR_TYPE', 'ONCOKB_TUMOR_TYPE_SOURCE']
+
+
+def resolve_tumor_type(row_value, clinical_value, default_value, row_index):
+    """Return the query value and its source. Do not interpret different strings as different diagnoses."""
+    def supplied(value):
+        return value is not None and value.strip().upper() not in ('', 'NULL')
+
+    if supplied(clinical_value):
+        if supplied(row_value) and clinical_value.strip().lower() != row_value.strip().lower():
+            log.warning("Clinical tumor type overrides a different input value on data row %s. "
+                        "Check the code or name in each file.", row_index)
+        return clinical_value, 'clinical'
+    if supplied(row_value):
+        return row_value, 'input'
+    if supplied(default_value):
+        return default_value, 'default'
+    return '', 'unspecified'
+
+
+def get_tumor_type_from_row(row, row_index, defaultCancerType, icancertype, cancerTypeMap, sample,
+                            tumor_type_audit=False):
+    """Resolve once for the query and, if requested, append the same value to the output row."""
+    value, source = resolve_tumor_type(get_cell_content(row, icancertype), cancerTypeMap.get(sample),
+                                       defaultCancerType, row_index)
+    if not value:
+        log.info("Cancer type for the sample should be defined for a more accurate result. \tLine %s" % row_index)
+    if tumor_type_audit:
+        row.extend([value, source])
+    return value
+
+
+def audit_headers(headers, enabled):
+    if not enabled:
+        return []
+    if any(name in headers for name in TUMOR_TYPE_AUDIT_HEADERS):
+        raise ValueError("Tumor type audit columns already present in input")
+    return TUMOR_TYPE_AUDIT_HEADERS
 
 
 def get_row_mutation_status(row, imutationstatus):
@@ -636,11 +661,11 @@ def append_headers(outf, newncols, include_descriptions, genomic_change_annotati
 
 def processalterationevents(eventfile, outfile, previousoutfile, defaultCancerType, cancerTypeMap,
                             annotatehotspots, user_input_query_type, default_reference_genome, include_descriptions,
-                            mutation_status=None):
+                            mutation_status=None, tumor_type_audit=False):
     if mutation_status is None:
         processalterationevents_mixed(
             eventfile, outfile, previousoutfile, defaultCancerType, cancerTypeMap, annotatehotspots,
-            user_input_query_type, default_reference_genome, include_descriptions
+            user_input_query_type, default_reference_genome, include_descriptions, tumor_type_audit=tumor_type_audit
         )
         return
 
@@ -660,9 +685,10 @@ def processalterationevents(eventfile, outfile, previousoutfile, defaultCancerTy
         ncols = headers["length"]
         if ncols == 0:
             return
-        newncols = 0
+        audit = audit_headers(headers, tumor_type_audit)
+        newncols = len(audit)
 
-        outf.write(headers['^-$'])
+        outf.write('\t'.join([headers['^-$']] + audit))
 
         if annotatehotspots:
             outf.write("\tIS-A-HOTSPOT")
@@ -676,29 +702,29 @@ def processalterationevents(eventfile, outfile, previousoutfile, defaultCancerTy
             newncols = append_headers(outf, newncols, include_descriptions, False, mutation_status)
             process_alteration(reader, outf, headers, [HGVSP_SHORT_HEADER, ALTERATION_HEADER], ncols, newncols,
                                defaultCancerType,
-                               cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions)
+                               cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions, tumor_type_audit=tumor_type_audit)
 
         if (query_type == QueryType.HGVSP):
             newncols = append_headers(outf, newncols, include_descriptions, False, mutation_status)
             process_alteration(reader, outf, headers, [HGVSP_HEADER, ALTERATION_HEADER], ncols, newncols,
                                defaultCancerType,
-                               cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions)
+                               cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions, tumor_type_audit=tumor_type_audit)
 
         if (query_type == QueryType.HGVSG):
             newncols = append_headers(outf, newncols, include_descriptions, True, mutation_status)
             process_hvsg(reader, outf, headers, [HGVSG_HEADER, ALTERATION_HEADER], ncols, newncols, defaultCancerType,
-                         cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions, mutation_status)
+                         cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions, mutation_status, tumor_type_audit=tumor_type_audit)
 
         if (query_type == QueryType.HGVSC):
             newncols = append_headers(outf, newncols, include_descriptions, False, mutation_status)
             process_hgvsc(reader, outf, headers, [HGVSC_HEADER, ALTERATION_HEADER], ncols, newncols, defaultCancerType,
                           cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions,
-                          mutation_status)
+                          mutation_status, tumor_type_audit=tumor_type_audit)
 
         if (query_type == QueryType.GENOMIC_CHANGE):
             newncols = append_headers(outf, newncols, include_descriptions, True, mutation_status)
             process_genomic_change(reader, outf, headers, ncols, newncols, defaultCancerType, cancerTypeMap,
-                                   annotatehotspots, default_reference_genome, include_descriptions, mutation_status)
+                                   annotatehotspots, default_reference_genome, include_descriptions, mutation_status, tumor_type_audit=tumor_type_audit)
 
     outf.close()
 
@@ -752,7 +778,7 @@ def get_oncokb_annotation_column_headers(include_descriptions, genomic_change_an
 
 def process_alteration(maffilereader, outf, maf_headers, alteration_column_names, ncols, nannotationcols,
                        defaultCancerType, cancerTypeMap,
-                       annotatehotspots, default_reference_genome, include_descriptions):
+                       annotatehotspots, default_reference_genome, include_descriptions, tumor_type_audit=False):
     ihugo = geIndexOfHeader(maf_headers, HUGO_HEADERS)
     iconsequence = geIndexOfHeader(maf_headers, CONSEQUENCE_HEADERS)
     ihgvs = geIndexOfHeader(maf_headers, alteration_column_names)
@@ -790,7 +816,7 @@ def process_alteration(maffilereader, outf, maf_headers, alteration_column_names
         if hgvs.startswith('p.'):
             hgvs = hgvs[2:]
 
-        cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
+        cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample, tumor_type_audit)
         reference_genome = get_reference_genome_from_row(get_cell_content(row, ireferencegenome),
                                                          default_reference_genome)
 
@@ -855,7 +881,7 @@ def get_var_allele(ref_allele, tumor_seq_allele1, tumor_seq_allele2):
 
 
 def process_genomic_change(maffilereader, outf, maf_headers, ncols, nannotationcols, defaultCancerType, cancerTypeMap,
-                           annotatehotspots, default_reference_genome, include_descriptions, mutation_status):
+                           annotatehotspots, default_reference_genome, include_descriptions, mutation_status, tumor_type_audit=False):
     ichromosome = geIndexOfHeader(maf_headers, [GC_CHROMOSOME_HEADER])
     istart = geIndexOfHeader(maf_headers, [GC_START_POSITION_HEADER])
     iend = geIndexOfHeader(maf_headers, [GC_END_POSITION_HEADER])
@@ -882,7 +908,7 @@ def process_genomic_change(maffilereader, outf, maf_headers, ncols, nannotationc
         if sampleidsfilter and sample not in sampleidsfilter:
             continue
 
-        cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
+        cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample, tumor_type_audit)
         reference_genome = get_reference_genome_from_row(get_cell_content(row, ireferencegenome),
                                                          default_reference_genome)
 
@@ -910,7 +936,7 @@ def process_genomic_change(maffilereader, outf, maf_headers, ncols, nannotationc
 
 
 def process_hvsg(maffilereader, outf, maf_headers, alteration_column_names, ncols, nannotationcols, defaultCancerType,
-                 cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions, mutation_status):
+                 cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions, mutation_status, tumor_type_audit=False):
     ihgvsg = geIndexOfHeader(maf_headers, alteration_column_names)
     isample = geIndexOfHeader(maf_headers, SAMPLE_HEADERS)
     icancertype = geIndexOfHeader(maf_headers, CANCER_TYPE_HEADERS)
@@ -933,11 +959,12 @@ def process_hvsg(maffilereader, outf, maf_headers, alteration_column_names, ncol
 
         hgvsg = get_cell_content(row, ihgvsg)
 
-        cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
         reference_genome = get_reference_genome_from_row(get_cell_content(row, ireferencegenome),
                                                          default_reference_genome)
 
         if hgvsg is None:
+            if tumor_type_audit:
+                row.extend(['', 'skipped'])
             if annotatehotspots:
                 default_cols = [['', '', 'False']]
             else:
@@ -945,6 +972,7 @@ def process_hvsg(maffilereader, outf, maf_headers, alteration_column_names, ncol
             append_annotation_to_file(outf, ncols + nannotationcols, [row],
                                       default_cols)
         else:
+            cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample, tumor_type_audit)
             query = HGVSgQuery(hgvsg, cancertype, reference_genome)
             queries.append(query)
             rows.append(row)
@@ -961,7 +989,7 @@ def process_hvsg(maffilereader, outf, maf_headers, alteration_column_names, ncol
 
 
 def process_hgvsc(maffilereader, outf, maf_headers, alteration_column_names, ncols, nannotationcols, defaultCancerType,
-                  cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions, mutation_status):
+                  cancerTypeMap, annotatehotspots, default_reference_genome, include_descriptions, mutation_status, tumor_type_audit=False):
     ihgvsc = geIndexOfHeader(maf_headers, alteration_column_names)
     ihugo = geIndexOfHeader(maf_headers, HUGO_HEADERS)
     isample = geIndexOfHeader(maf_headers, SAMPLE_HEADERS)
@@ -987,11 +1015,12 @@ def process_hgvsc(maffilereader, outf, maf_headers, alteration_column_names, nco
         hugo = row[ihugo] if ihugo >= 0 else None
         hgvsc = normalize_hgvsc(hgvsc, hugo)
 
-        cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
         reference_genome = get_reference_genome_from_row(get_cell_content(row, ireferencegenome),
                                                          default_reference_genome)
 
         if hgvsc is None:
+            if tumor_type_audit:
+                row.extend(['', 'skipped'])
             if annotatehotspots:
                 default_cols = [['', '', 'False']]
             else:
@@ -999,6 +1028,7 @@ def process_hgvsc(maffilereader, outf, maf_headers, alteration_column_names, nco
             append_annotation_to_file(outf, ncols + nannotationcols, [row],
                                       default_cols)
         else:
+            cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample, tumor_type_audit)
             query = HGVScQuery(hgvsc, cancertype, reference_genome)
             queries.append(query)
             rows.append(row)
@@ -1015,13 +1045,13 @@ def process_hgvsc(maffilereader, outf, maf_headers, alteration_column_names, nco
 
 
 def build_row_query(row, row_index, maf_headers, query_type, mutation_status, defaultCancerType, cancerTypeMap,
-                    default_reference_genome):
+                    default_reference_genome, tumor_type_audit=False):
     isample = geIndexOfHeader(maf_headers, SAMPLE_HEADERS)
     icancertype = geIndexOfHeader(maf_headers, CANCER_TYPE_HEADERS)
     ireferencegenome = geIndexOfHeader(maf_headers, REFERENCE_GENOME_HEADERS)
 
     sample = row[isample]
-    cancertype = get_tumor_type_from_row(row, row_index, defaultCancerType, icancertype, cancerTypeMap, sample)
+    cancertype = get_tumor_type_from_row(row, row_index, defaultCancerType, icancertype, cancerTypeMap, sample, tumor_type_audit)
     reference_genome = get_reference_genome_from_row(get_cell_content(row, ireferencegenome), default_reference_genome)
 
     if query_type in [QueryType.HGVSP_SHORT, QueryType.HGVSP]:
@@ -1120,7 +1150,7 @@ def pull_annotations_by_query_type(query_type, queries, include_descriptions, an
 
 def processalterationevents_mixed(eventfile, outfile, previousoutfile, defaultCancerType, cancerTypeMap,
                                   annotatehotspots, user_input_query_type, default_reference_genome,
-                                  include_descriptions):
+                                  include_descriptions, tumor_type_audit=False):
     if os.path.isfile(previousoutfile):
         cacheannotated(previousoutfile, defaultCancerType, cancerTypeMap)
 
@@ -1133,8 +1163,9 @@ def processalterationevents_mixed(eventfile, outfile, previousoutfile, defaultCa
         if ncols == 0:
             return
 
-        newncols = 0
-        outf.write(headers['^-$'])
+        audit = audit_headers(headers, tumor_type_audit)
+        newncols = len(audit)
+        outf.write('\t'.join([headers['^-$']] + audit))
 
         if annotatehotspots:
             outf.write("\tIS-A-HOTSPOT")
@@ -1170,6 +1201,8 @@ def processalterationevents_mixed(eventfile, outfile, previousoutfile, defaultCa
             rows_to_write.append(row_output)
 
             if row_query_type is None:
+                if tumor_type_audit:
+                    row.extend(['', 'skipped'])
                 if row_mutation_status == MutationStatus.GERMLINE:
                     log.warning(
                         "Skipping germline variant at line %s: p. notation is not supported for germline. Use HGVSc (c.) or HGVSg (g.) instead." % row_index
@@ -1178,7 +1211,7 @@ def processalterationevents_mixed(eventfile, outfile, previousoutfile, defaultCa
 
             query = build_row_query(
                 row, row_index, headers, row_query_type, row_mutation_status, defaultCancerType, cancerTypeMap,
-                default_reference_genome
+                default_reference_genome, tumor_type_audit=tumor_type_audit
             )
             annotate_row_hotspots = annotatehotspots and row_mutation_status == MutationStatus.SOMATIC
             group_key = (row_mutation_status, row_query_type, annotate_row_hotspots)
@@ -1220,7 +1253,7 @@ def getgenesfromfusion(fusion, nameregex=None):
     return geneA, geneB
 
 
-def process_fusion(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMap, nameregex, include_descriptions):
+def process_fusion(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMap, nameregex, include_descriptions, tumor_type_audit=False):
     if os.path.isfile(previousoutfile):
         cacheannotated(previousoutfile, defaultCancerType, cancerTypeMap)
     outf = open(outfile, 'w+')
@@ -1235,7 +1268,7 @@ def process_fusion(svdata, outfile, previousoutfile, defaultCancerType, cancerTy
             return
 
         outf.write(headers['^-$'])
-        oncokb_annotation_headers = get_oncokb_annotation_column_headers(include_descriptions, False)
+        oncokb_annotation_headers = audit_headers(headers, tumor_type_audit) + get_oncokb_annotation_column_headers(include_descriptions, False)
         outf.write("\t")
         outf.write("\t".join(oncokb_annotation_headers))
         outf.write("\n")
@@ -1273,7 +1306,7 @@ def process_fusion(svdata, outfile, previousoutfile, defaultCancerType, cancerTy
                 fusion = row[ifusion]
                 geneA, geneB = getgenesfromfusion(fusion, nameregex)
 
-            cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
+            cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample, tumor_type_audit)
 
             queries.append(StructuralVariantQuery(geneA, geneB, 'FUSION', cancertype))
             rows.append(row)
@@ -1290,7 +1323,7 @@ def process_fusion(svdata, outfile, previousoutfile, defaultCancerType, cancerTy
     outf.close()
 
 
-def process_sv(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMap, include_descriptions):
+def process_sv(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMap, include_descriptions, tumor_type_audit=False):
     if os.path.isfile(previousoutfile):
         cacheannotated(previousoutfile, defaultCancerType, cancerTypeMap)
     outf = open(outfile, 'w+')
@@ -1305,7 +1338,7 @@ def process_sv(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMa
             return
 
         outf.write(headers['^-$'])
-        oncokb_annotation_headers = get_oncokb_annotation_column_headers(include_descriptions, False)
+        oncokb_annotation_headers = audit_headers(headers, tumor_type_audit) + get_oncokb_annotation_column_headers(include_descriptions, False)
         outf.write("\t")
         outf.write("\t".join(oncokb_annotation_headers))
         outf.write("\n")
@@ -1352,7 +1385,7 @@ def process_sv(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMa
             if svtype is None:
                 svtype = UNKNOWN
 
-            cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
+            cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample, tumor_type_audit)
 
             # If its only one gene, it's intragenic and thus not a functional fusion
             sv_query = StructuralVariantQuery(row[igeneA], row[igeneB], svtype, cancertype, len(genes) > 1)
@@ -1386,7 +1419,7 @@ def get_cna(cell_value, annotate_gain_loss=False):
 
 
 def process_gistic_data(outf, gistic_data_file, defaultCancerType, cancerTypeMap, annotate_gain_loss,
-                        include_descriptions):
+                        include_descriptions, tumor_type_audit=False):
     with open(gistic_data_file, DEFAULT_READ_FILE_MODE) as infile:
         reader = csv.reader(infile, delimiter='\t')
         headers = readheaders(reader)
@@ -1423,19 +1456,18 @@ def process_gistic_data(outf, gistic_data_file, defaultCancerType, cancerTypeMap
                         continue
                     cna_type = get_cna(row[headers[rawsample]], annotate_gain_loss)
                     if cna_type is not None:
-                        cancer_type = defaultCancerType
                         sample = rawsample
 
                         if sampleidsfilter and sample not in sampleidsfilter:
                             continue
 
-                        if sample in cancerTypeMap:
-                            cancer_type = cancerTypeMap[sample]
-
-                        rows.append([sample, cancer_type, hugo, cna_type])
+                        cancer_type, source = resolve_tumor_type(None, cancerTypeMap.get(sample), defaultCancerType, i)
+                        audit = [cancer_type, source] if tumor_type_audit else []
+                        rows.append([sample, cancer_type, hugo, cna_type] + audit)
                         queries.append(CNAQuery(hugo, cna_type, cancer_type))
 
-        headers = ['SAMPLE_ID', 'CANCER_TYPE', 'HUGO_SYMBOL', 'ALTERATION'] + get_oncokb_annotation_column_headers(
+        audit = TUMOR_TYPE_AUDIT_HEADERS if tumor_type_audit else []
+        headers = ['SAMPLE_ID', 'CANCER_TYPE', 'HUGO_SYMBOL', 'ALTERATION'] + audit + get_oncokb_annotation_column_headers(
             include_descriptions, False)
         outf.write('\t'.join(headers))
         outf.write('\n')
@@ -1443,11 +1475,12 @@ def process_gistic_data(outf, gistic_data_file, defaultCancerType, cancerTypeMap
 
 
 def process_individual_cna_file(outf, cna_data_file, defaultCancerType, cancerTypeMap, annotate_gain_loss,
-                                include_descriptions):
+                                include_descriptions, tumor_type_audit=False):
     with open(cna_data_file, DEFAULT_READ_FILE_MODE) as infile:
         reader = csv.reader(infile, delimiter='\t')
         headers = readheaders(reader)
-        row_headers = headers['^-$'].split('\t') + get_oncokb_annotation_column_headers(include_descriptions, False)
+        row_headers = headers['^-$'].split('\t') + audit_headers(headers, tumor_type_audit)
+        row_headers += get_oncokb_annotation_column_headers(include_descriptions, False)
 
         i = 0
         rows = []
@@ -1466,15 +1499,19 @@ def process_individual_cna_file(outf, cna_data_file, defaultCancerType, cancerTy
             hugo = row[ihugo] if ihugo >= 0 else None
             cna_type = get_cna(row[icna], annotate_gain_loss)
             sample = row[isample] if isample >= 0 else None
-            cancer_type = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
 
             if sampleidsfilter and sample not in sampleidsfilter:
                 continue
 
             if hugo and cna_type:
+                row = padrow(row, headers['length'])
+                cancer_type = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample, tumor_type_audit)
                 rows.append(row)
                 queries.append(CNAQuery(hugo, cna_type, cancer_type))
             else:
+                if tumor_type_audit:
+                    row = padrow(row, headers['length']) + ['', 'skipped']
+                    row = padrow(row, len(row_headers))
                 outf.write('\t'.join(row))
                 outf.write('\n')
                 if not hugo:
@@ -1486,7 +1523,7 @@ def process_individual_cna_file(outf, cna_data_file, defaultCancerType, cancerTy
 
 def process_cna_data(cnafile, outfile, previousoutfile, defaultCancerType, cancerTypeMap, include_descriptions,
                      annotate_gain_loss=False,
-                     cna_format=CNA_FILE_FORMAT_GISTIC):
+                     cna_format=CNA_FILE_FORMAT_GISTIC, tumor_type_audit=False):
     if os.path.isfile(previousoutfile):
         cacheannotated(previousoutfile, defaultCancerType, cancerTypeMap)
 
@@ -1501,10 +1538,10 @@ def process_cna_data(cnafile, outfile, previousoutfile, defaultCancerType, cance
     queries = []
     if cna_format == CNA_FILE_FORMAT_GISTIC:
         headers, rows, queries = process_gistic_data(outf, cnafile, defaultCancerType, cancerTypeMap,
-                                                     annotate_gain_loss, include_descriptions)
+                                                     annotate_gain_loss, include_descriptions, tumor_type_audit=tumor_type_audit)
     else:
         headers, rows, queries = process_individual_cna_file(outf, cnafile, defaultCancerType, cancerTypeMap,
-                                                             annotate_gain_loss, include_descriptions)
+                                                             annotate_gain_loss, include_descriptions, tumor_type_audit=tumor_type_audit)
 
     ncols = len(headers)
 
