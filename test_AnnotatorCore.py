@@ -380,3 +380,40 @@ def test_process_clinical_data_germline_only_file(tmp_path):
     assert rows[0][header.index('GERMLINE_PATHOGENIC_MUTATIONS')] == 'BRCA1 p.C61G'
     assert rows[0][header.index('#GERMLINE_PATHOGENIC_MUTATIONS')] == '1'
     assert rows[0][header.index('#SOMATIC_ONCOGENIC_MUTATIONS')] == '0'
+
+
+@pytest.mark.parametrize("first, second", [("SEM", "NSGCT"), ("NSGCT", "SEM")])
+def test_clinical_conflicts_are_rejected_in_either_order(tmp_path, first, second):
+    path = tmp_path / "clinical.tsv"
+    path.write_text("#metadata\nSAMPLE_ID\tONCOTREE_CODE\nA\t%s\nB\tSEM\nA\t%s\n" % (first, second))
+    data = {"existing": "LUAD"}
+    with pytest.raises(ValueError, match="lines 3 and 5"):
+        AnnotatorCore.readCancerTypes(str(path), data)
+    assert data == {"existing": "LUAD"}
+
+
+@pytest.mark.parametrize("text, error", [
+    ("SAMPLE_ID\tOTHER\nA\tNSGCT\n", "ONCOTREE_CODE"),
+    ("OTHER\tONCOTREE_CODE\nA\tSEM\n", "SAMPLE_ID"),
+    ("SAMPLE_ID\tONCOTREE_CODE\nA\n", "line 2"),
+    ("SAMPLE_ID\tONCOTREE_CODE\n\tSEM\n", "line 2"),
+    ("SAMPLE_ID\tONCOTREE_CODE\toncotree_code\nA\tSEM\tNSGCT\n", "Duplicate"),
+])
+def test_invalid_clinical_columns_cannot_select_an_unrelated_value(tmp_path, text, error):
+    path = tmp_path / "clinical.tsv"
+    path.write_text(text)
+    with pytest.raises(ValueError, match=error):
+        AnnotatorCore.readCancerTypes(str(path), {})
+
+
+def test_clinical_duplicates_and_missing_values_preserve_tumor_type_priority(tmp_path):
+    path = tmp_path / "clinical.tsv"
+    path.write_text("Tumor_Sample_Barcode\tCancer_Type\nA\t SEM \nA\tsem\nA\t\n\nB\tNULL\nC\t  \nD\tGCT\n")
+    data = {}
+    AnnotatorCore.readCancerTypes(str(path), data)
+    assert data == {"A": "SEM", "D": "GCT"}
+    resolve = AnnotatorCore.get_tumor_type_from_row
+    assert resolve(["NSGCT"], 1, "LUAD", 0, data, "A") == "SEM"
+    assert resolve(["NSGCT"], 2, "LUAD", 0, data, "B") == "NSGCT"
+    assert resolve([""], 3, "LUAD", 0, data, "C") == "LUAD"
+    assert resolve([""], 4, "", 0, data, "C") == ""

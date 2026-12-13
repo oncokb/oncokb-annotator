@@ -43,6 +43,18 @@ pip install -r requirements/common.txt -r requirements/pip2.7.txt
 ```
 
 
+## Clinical tumor types
+
+When using `-c`, provide a tab-separated clinical file with `SAMPLE_ID` (or
+`TUMOR_SAMPLE_BARCODE`) and `ONCOTREE_CODE` (or `CANCER_TYPE`). The first
+column name in each pair takes precedence. Blank and `NULL` types leave the
+input row or `-t` default in effect. Repeated assignments for the same sample
+must agree after trimming whitespace and ignoring case. A conflict stops the
+run and reports both line numbers so you can check the source.
+
+Use the intended OncoTree code. For example, `SEM` means seminoma and `NSGCT`
+means non-seminomatous germ cell tumor. `GCT` means granular cell tumor.
+
 ## Usage
 Example input files are under [data](data). An example script is here: [example.sh](example.sh)
 
