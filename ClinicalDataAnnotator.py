@@ -38,7 +38,11 @@ def main(argv):
         sys.exit(2)
 
     log.info('annotating %s ...' % argv.input_file)
-    process_clinical_data(annotated_alteration_files, argv.input_file, argv.output_file)
+    try:
+        process_clinical_data(annotated_alteration_files, argv.input_file, argv.output_file)
+    except ValueError as error:
+        log.error("%s", error)
+        sys.exit(2)
 
     log.info('done!')
 

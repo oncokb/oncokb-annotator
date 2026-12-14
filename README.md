@@ -196,6 +196,8 @@ For `MafAnnotator.py`, use `Mutation_Status` in the input MAF to control germlin
 | MUTATION_EFFECT_DESCRIPTION | Only when parameter -d is specified                |                                                                                                                                                                                     | The mutation effect description provides a brief overview of the biological and oncogenic effect of the VPS and includes appropriate references to peer-reviewed literature.                                                     |
 
 ### ClinicalDataAnnotator
+For annotated genomic changes, missing gene or protein labels fall back to the OncoKB annotation. The sensitivity and resistance counts distinguish changes by genomic location and alleles, including the reference genome when present in the input. Repeated rows for the same change count once in each of these two columns. The total `#MUTATIONS` still counts input rows.
+
 Please see description above for columns LEVEL_&ast;, HIGHEST_LEVEL, HIGHEST_SENSITIVE_LEVEL, HIGHEST_RESISTANCE_LEVEL, LEVEL_Dx*, HIGHEST_DX_LEVEL, LEVEL_Px*, HIGHEST_PX_LEVEL.   
 Beside these columsn, the following columns will also be added.
 

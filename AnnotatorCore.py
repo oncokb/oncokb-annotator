@@ -1544,6 +1544,18 @@ def file_len(fname):
     return i + 1
 
 
+def _clinical_genomic_location(row, headers):
+    # Match the allele selection and chromosome normalization used by MafAnnotator.
+    chromosome, start, end, ref, allele2 = [
+        get_cell_content(row, headers[name], True) for name in GENOMIC_CHANGE_HEADERS
+    ]
+    allele1 = get_cell_content(row, headers.get(GC_VAR_ALLELE_1_HEADER, -1), True)
+    alt = get_var_allele(ref, allele1, allele2)
+    if not all((chromosome, start, end, ref, alt)):
+        return None
+    return GenomicChangeQuery(chromosome, start, end, ref, alt, '').genomicLocation
+
+
 def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
     samplelevels = {}
     sampledxlevels = {}
@@ -1564,15 +1576,16 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
 
             ncols = headers["length"]
 
-            if ncols == 0:
-                return
-
             igeneA = geIndexOfHeader(headers, SV_GENEA_HEADER)  # fusion
             igeneB = geIndexOfHeader(headers, SV_GENEB_HEADER)  # fusion
             ifusion = geIndexOfHeader(headers, ['FUSION'])
 
             ihugo = geIndexOfHeader(headers, HUGO_HEADERS)
             ihgvs = geIndexOfHeader(headers, HGVS_HEADERS)
+            iannotated_gene = geIndexOfHeader(headers, ['ONCOKB_HUGO_SYMBOL'])
+            iannotated_change = geIndexOfHeader(headers, ['ONCOKB_PROTEIN_CHANGE'])
+            has_coordinates = has_desired_headers(GENOMIC_CHANGE_HEADERS, headers)
+            ibuild = geIndexOfHeader(headers, REFERENCE_GENOME_HEADERS)
             isample = geIndexOfHeader(headers, SAMPLE_HEADERS)
             # ONCOGENIC is absent from germline-only annotated files, and
             # PATHOGENIC (Germline) is absent from somatic-only ones
@@ -1580,11 +1593,11 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
             ipathogenic = geIndexOfHeader(headers, [PATHOGENIC_HEADER])
 
             isfusion = (igeneA != -1 and igeneB != -1) or ifusion != -1
-            ismutorcna = ihugo != -1 and ihgvs != -1
+            ismutorcna = has_coordinates or ((ihugo >= 0 or iannotated_gene >= 0) and ihgvs >= 0)
 
-            if not isfusion and not ismutorcna:
-                log.error("file " + annotatedmutfile + " missing proper header")
-                exit()
+            if isample < 0 or not (isfusion or ismutorcna):
+                raise ValueError("Invalid annotated file header in %s: expected a sample ID and variant columns" %
+                                 annotatedmutfile)
 
             for row in reader:
 
@@ -1622,22 +1635,28 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
                 else:
                     samplealterationcount[sample] += 1
 
-                hugo = row[ihugo]
-                alteration = row[ihgvs]
-                geneA = row[igeneA]
-                geneB = row[igeneB]
-
-                variant = "NA"
+                variant_key = None
                 if ismutorcna:
-                    variant = hugo + " " + alteration
+                    hugo = get_cell_content(row, ihugo) or get_cell_content(row, iannotated_gene)
+                    alteration = get_cell_content(row, ihgvs) or get_cell_content(row, iannotated_change)
+                    location = _clinical_genomic_location(row, headers) if has_coordinates else None
+                    if location:
+                        # Distinct genomic changes can have the same protein label.
+                        build = get_cell_content(row, ibuild, True).upper()
+                        variant_key = (build, location)
+                    variant = " ".join(filter(None, [hugo, alteration or location])) or "NA"
                 elif isfusion:
                     if ifusion != -1:
                         variant = row[ifusion]
                     else:
+                        geneA, geneB = row[igeneA], row[igeneB]
                         if geneA == geneB:
                             variant = geneA + " intragenic deletion"
                         else:
                             variant = geneA + "-" + geneB + " fusion"
+
+                if variant_key is None:
+                    variant_key = variant
 
                 if oncogenic == "oncogenic" or oncogenic == "likely oncogenic" or oncogenic == "predicted oncogenic":
                     sampledrivers[sample].append(variant)
@@ -1656,9 +1675,9 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
                         sampleleveltreatments[sample][level].extend(row[il].split(","))
 
                         if level.startswith('LEVEL_R'):
-                            sample_tx_resistance_count[sample][variant] = True
+                            sample_tx_resistance_count[sample][variant_key] = True
                         else:
-                            sample_tx_sensitive_count[sample][variant] = True
+                            sample_tx_sensitive_count[sample][variant_key] = True
 
                 for dx_level in dxLevels:
                     il = geIndexOfHeader(headers, [dx_level])
@@ -1686,12 +1705,14 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
                         samplemutationswithprognosis[sample].append(variant)
                         samplepxlevels[sample].append(row[ihighestpxlevel])
 
-    outf = open(outfile, 'w+')
-
     # export to annotated file
     with open(clinicalfile, DEFAULT_READ_FILE_MODE) as clinfile:
         reader = csv.reader(clinfile, delimiter='\t')
         headers = readheaders(reader)
+        isample = geIndexOfHeader(headers, SAMPLE_HEADERS)
+        if isample < 0:
+            raise ValueError("Invalid clinical file header in %s: expected a sample ID" % clinicalfile)
+        outf = open(outfile, 'w+')
         outf.write(headers['^-$'])
         for level in sorted(levels):
             outf.write('\t' + level)
@@ -1706,8 +1727,6 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
         outf.write('\tHIGHEST_PX_LEVEL')
         outf.write(
             '\tSOMATIC_ONCOGENIC_MUTATIONS\t#SOMATIC_ONCOGENIC_MUTATIONS\tGERMLINE_PATHOGENIC_MUTATIONS\t#GERMLINE_PATHOGENIC_MUTATIONS\tRESISTANCE_MUTATIONS\t#RESISTANCE_MUTATIONS\t#MUTATIONS_WITH_SENSITIVE_THERAPEUTIC_IMPLICATIONS\t#MUTATIONS_WITH_RESISTANCE_THERAPEUTIC_IMPLICATIONS\t#MUTATIONS_WITH_DIAGNOSTIC_IMPLICATIONS\t#MUTATIONS_WITH_PROGNOSTIC_IMPLICATIONS\t#MUTATIONS\n')
-        isample = geIndexOfHeader(headers, SAMPLE_HEADERS)
-
         for row in reader:
             sample = row[isample]
 
