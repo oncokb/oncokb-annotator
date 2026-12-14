@@ -1204,6 +1204,14 @@ def processalterationevents_mixed(eventfile, outfile, previousoutfile, defaultCa
     outf.close()
 
 
+def _sv_type(row, index, same_gene):
+    if index < 0:
+        # Without a type column, retain the legacy same-gene shorthand.
+        return "DELETION" if same_gene else UNKNOWN
+    value = row[index].strip().upper()
+    return value if value in SV_TYPES else UNKNOWN
+
+
 def getgenesfromfusion(fusion, nameregex=None):
     GENES_REGEX = r"([A-Za-z\d]+-[A-Za-z\d]+)" if nameregex is None else nameregex
     searchresult = re.search(GENES_REGEX, fusion, flags=re.IGNORECASE)
@@ -1275,7 +1283,9 @@ def process_fusion(svdata, outfile, previousoutfile, defaultCancerType, cancerTy
 
             cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
 
-            queries.append(StructuralVariantQuery(geneA, geneB, 'FUSION', cancertype))
+            # Fusion files use GENE-GENE and GENE-intragenic as deletion shorthand.
+            svtype = 'DELETION' if geneA == geneB else 'FUSION'
+            queries.append(StructuralVariantQuery(geneA, geneB, svtype, cancertype))
             rows.append(row)
 
             if len(queries) == POST_QUERIES_THRESHOLD:
@@ -1337,26 +1347,11 @@ def process_sv(svdata, outfile, previousoutfile, defaultCancerType, cancerTypeMa
                 log.warning("Please specify two genes")
                 continue
 
-            # SVs will sometimes have only 1 gene (intragenic)
-            genes = []
-            if (igeneA > -1):
-                genes.append(igeneA)
-            if (igeneB > -1):
-                genes.append(igeneB)
-
-            svtype = None
-            if isvtype >= 0:
-                svtype = row[isvtype].upper()
-                if svtype not in SV_TYPES:
-                    svtype = None
-            if svtype is None:
-                svtype = UNKNOWN
+            svtype = _sv_type(row, isvtype, row[igeneA] == row[igeneB])
 
             cancertype = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
 
-            # If its only one gene, it's intragenic and thus not a functional fusion
-            sv_query = StructuralVariantQuery(row[igeneA], row[igeneB], svtype, cancertype, len(genes) > 1)
-            queries.append(sv_query)
+            queries.append(StructuralVariantQuery(row[igeneA], row[igeneB], svtype, cancertype))
             rows.append(row)
 
             if len(queries) == POST_QUERIES_THRESHOLD:
@@ -1570,6 +1565,7 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
             igeneA = geIndexOfHeader(headers, SV_GENEA_HEADER)  # fusion
             igeneB = geIndexOfHeader(headers, SV_GENEB_HEADER)  # fusion
             ifusion = geIndexOfHeader(headers, ['FUSION'])
+            isvtype = geIndexOfHeader(headers, SV_TYPE_HEADER)
 
             ihugo = geIndexOfHeader(headers, HUGO_HEADERS)
             ihgvs = geIndexOfHeader(headers, HGVS_HEADERS)
@@ -1635,7 +1631,8 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
                         variant = row[ifusion]
                     else:
                         if geneA == geneB:
-                            variant = geneA + " intragenic deletion"
+                            kind = _sv_type(row, isvtype, same_gene=True)
+                            variant = geneA + " intragenic " + kind.lower()
                         else:
                             variant = geneA + "-" + geneB + " fusion"
 
@@ -2016,7 +2013,6 @@ class StructuralVariantQuery:
     def __init__(self, hugoA, hugoB, structural_variant_type, cancertype, is_functional_fusion=True):
         if hugoA == hugoB:
             is_functional_fusion = False
-            structural_variant_type = 'DELETION'
 
         self.geneA = Gene(hugoA)
         self.geneB = Gene(hugoB)

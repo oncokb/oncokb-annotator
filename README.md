@@ -81,7 +81,7 @@ OncoKB™ offers to annotate structural variant.
 The types supported are DELETION, TRANSLOCATION, DUPLICATION, INSERTION, INVERSION, FUSION, UNKNOWN.
 All other types will be converted to UNKNOWN.
 
-All structural variants with two different gene partners, they will be considered as functional fusions.
+Structural variants with different gene partners are treated as functional fusions. When both partners are the same gene, the annotator keeps the supplied structural variant type and sets the functional fusion flag to false.
 
 Note: StructuralVariantAnnotator only supports somatic variants. Germline annotation is not supported.
 
