@@ -1442,11 +1442,6 @@ def process_gistic_data(outf, gistic_data_file, defaultCancerType, cancerTypeMap
         return headers, rows, queries
 
 
-def is_neutral_or_missing_cna(value):
-    value = value.strip().upper()
-    return value in ('', '.', 'NA', 'N/A', 'NULL', 'NAN') or re.fullmatch(r'[+-]?0+(?:\.0+)?', value) is not None
-
-
 def process_individual_cna_file(outf, cna_data_file, defaultCancerType, cancerTypeMap, annotate_gain_loss,
                                 include_descriptions):
     with open(cna_data_file, DEFAULT_READ_FILE_MODE) as infile:
@@ -1469,9 +1464,6 @@ def process_individual_cna_file(outf, cna_data_file, defaultCancerType, cancerTy
             icna = geIndexOfHeader(headers, CNA_HEADERS)
 
             hugo = row[ihugo] if ihugo >= 0 else None
-            # A long-form export can retain neutral and missing matrix cells.
-            if icna >= 0 and is_neutral_or_missing_cna(row[icna]):
-                continue
             cna_type = get_cna(row[icna], annotate_gain_loss)
             sample = row[isample] if isample >= 0 else None
             cancer_type = get_tumor_type_from_row(row, i, defaultCancerType, icancertype, cancerTypeMap, sample)
@@ -1545,6 +1537,11 @@ def getfirstcolumnofsampleingisticdata(headers):
     return 3
 
 
+def is_neutral_or_missing_cna(value):
+    value = value.strip().upper()
+    return value in ('', '.', 'NA', 'N/A', 'NULL', 'NAN') or re.fullmatch(r'[+-]?0+(?:\.0+)?', value) is not None
+
+
 def file_len(fname):
     with open(fname) as f:
         for i, l in enumerate(f):
@@ -1594,12 +1591,18 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
                 log.error("file " + annotatedmutfile + " missing proper header")
                 exit()
 
-            # Older individual CNA outputs retained these rows. ALTERATION is
-            # shared with mutation files, so only use unambiguous CNA headers.
-            is_cna = ihgvs >= 0 and ihgvs == geIndexOfHeader(headers, CNA_HEADERS[1:])
+            # Individual CNA output retains neutral and missing cells for auditing.
+            # ALTERATION is shared with mutation files. Only treat it as a skipped
+            # cell if the annotator left ANNOTATED blank and no other variant
+            # column or genomic coordinates can identify a mutation.
+            cna_layout = not isfusion and not has_desired_headers(GENOMIC_CHANGE_HEADERS, headers)
+            is_cna = cna_layout and ihgvs >= 0 and ihgvs == geIndexOfHeader(headers, CNA_HEADERS[1:])
+            iannotated = headers.get(ANNOTATED_HEADER)
+            generic_only = (cna_layout and ALTERATION_HEADER in headers and iannotated is not None
+                            and not any(k in headers for k in HGVS_HEADERS if k != ALTERATION_HEADER))
             for row in reader:
                 row = padrow(row, ncols)
-                if is_cna and is_neutral_or_missing_cna(row[ihgvs]):
+                if (is_cna or (generic_only and not row[iannotated])) and is_neutral_or_missing_cna(row[ihgvs]):
                     continue
 
                 sample = row[isample]

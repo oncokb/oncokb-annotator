@@ -47,6 +47,8 @@ def test_individual_non_calls_do_not_reach_summary(tmp_path, monkeypatch, header
     monkeypatch.setattr(core, 'makeoncokbpostrequest', post)
     core.process_cna_data(str(src), str(out), '', 'SEM', {}, False, False, 'individual')
     post.assert_not_called()
+    with out.open() as f:
+        assert len(list(csv.DictReader(f, delimiter='\t'))) == 6
     assert summarize(tmp_path, out) == {'A': 0, 'B': 0}
 
 
@@ -62,3 +64,18 @@ def test_mutation_with_extra_cna_column_is_still_counted(tmp_path):
     maf = tmp_path / 'maf.tsv'
     maf.write_text('SAMPLE_ID\tHUGO_SYMBOL\tHGVSp_Short\tCNA\nA\tKIT\tp.D820V\t0\n')
     assert summarize(tmp_path, maf) == {'A': 1, 'B': 0}
+
+
+@pytest.mark.parametrize('header', ['ALTERATION', 'CNA'])
+def test_unavailable_protein_label_does_not_discard_genomic_change(tmp_path, header):
+    maf = tmp_path / 'coordinates.tsv'
+    maf.write_text(f'SAMPLE_ID\tHUGO_SYMBOL\t{header}\tANNOTATED\tChromosome\tStart_Position\t'
+                   'End_Position\tReference_Allele\tTumor_Seq_Allele2\n'
+                   'A\tTERT\t\t\t5\t1295228\t1295228\tG\tA\n')
+    assert summarize(tmp_path, maf) == {'A': 1, 'B': 0}
+
+
+def test_generic_alteration_with_failed_query_still_counts(tmp_path):
+    source = tmp_path / 'source.tsv'
+    source.write_text('SAMPLE_ID\tHUGO_SYMBOL\tALTERATION\tANNOTATED\nA\tKIT\tNA\tFalse\n')
+    assert summarize(tmp_path, source) == {'A': 1, 'B': 0}
