@@ -63,6 +63,8 @@ Columns `Locus ID` and `Cytoband` are not required.
 #### Individual CNA
 You can also list copy number alteration individually by specifying `-f individual`, please see examples [HERE](data/example_individual_cna.txt).
 
+Individual input may contain cells from a copy-number matrix. The annotator skips zeroes and missing values (blank, `.`, `NA`, `N/A`, `NULL` or `NaN`) so they do not inflate `#MUTATIONS` in the clinical summary. For older annotated files the summary also skips these values in `COPY_NUMBER_ALTERATION`, `CNA` or `GISTIC`. Reannotate older files that use the generic `ALTERATION` header, which can also contain protein changes.
+
 Note: CnaAnnotator only supports somatic variants. Germline annotation is not supported.
 
 Get more details on the command line using `python CnaAnnotator.py -h`.  
