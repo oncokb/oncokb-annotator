@@ -7,6 +7,7 @@ import logging
 from AnnotatorCore import setsampleidsfileterfile
 from AnnotatorCore import setcancerhotspotsbaseurl
 from AnnotatorCore import setoncokbbaseurl
+from AnnotatorCore import is_public_api
 from AnnotatorCore import setoncokbapitoken
 from AnnotatorCore import readCancerTypes
 from AnnotatorCore import validate_oncokb_token
@@ -40,13 +41,14 @@ def main(argv):
             '  Default OncoKB base url is https://www.oncokb.org'
         )
         sys.exit()
-    if argv.input_file == '' or argv.output_file == '' or argv.oncokb_api_bearer_token == '':
+    missing_token = not argv.oncokb_api_bearer_token and not is_public_api(argv.oncokb_api_url)
+    if argv.input_file == '' or argv.output_file == '' or missing_token:
         required_params = []
         if argv.input_file == '':
             required_params.append('-i')
         if argv.output_file == '':
             required_params.append('-o')
-        if argv.oncokb_api_bearer_token == '':
+        if missing_token:
             required_params.append('-b')
 
         log.error('The parameter(s) ' + ', '.join(required_params) + ' can not be empty')

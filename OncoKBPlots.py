@@ -12,6 +12,7 @@ from AnnotatorCore import setsampleidsfileterfile
 from AnnotatorCore import readheaders
 from AnnotatorCore import geIndexOfHeader
 from AnnotatorCore import sampleidsfilter
+from AnnotatorCore import TX_NOT_EVALUATED
 from AnnotatorCore import levels
 from AnnotatorCore import dxLevels
 from AnnotatorCore import pxLevels
@@ -62,6 +63,10 @@ def plotclinicalactionability(ax, annotatedclinicalfile, outfile, parameters):
                 oncogenicsamplecount[cat] = 0
 
             level = row[ilevel]
+            if level == TX_NOT_EVALUATED:
+                ax.set_title('OncoKB Actionability')
+                ax.text(0.5, 0.5, 'Therapeutic data incomplete', ha='center', va='center', transform=ax.transAxes)
+                return
             oncogenic = row[ioncogenic]
 
             exlevel = level
