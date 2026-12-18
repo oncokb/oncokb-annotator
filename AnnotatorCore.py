@@ -9,7 +9,7 @@ import os.path
 import logging
 import re
 import ctypes as ct
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from enum import Enum
 from requests.adapters import HTTPAdapter
@@ -32,6 +32,8 @@ csv.field_size_limit(int(ct.c_ulong(
 sizeLimit = csv.field_size_limit()
 csv.field_size_limit(sizeLimit)  # for reading large files
 
+TX_NOT_EVALUATED = "NOT_EVALUATED"
+TX_LEVEL_HEADERS = ['HIGHEST_LEVEL', 'HIGHEST_SENSITIVE_LEVEL', 'HIGHEST_RESISTANCE_LEVEL']
 DEFAULT_ONCOKB_URL = "https://www.oncokb.org"
 oncokb_api_url = DEFAULT_ONCOKB_URL + "/api"
 oncokb_annotation_api_url = oncokb_api_url + "/v1"
@@ -42,6 +44,16 @@ oncokb_api_bearer_token = ""
 # It will throw error if we don't do condition check.
 # https://stackoverflow.com/questions/56791545/what-is-the-non-deprecated-version-of-open-u-mode
 DEFAULT_READ_FILE_MODE = 'r' if sys.version_info.major > 2 else 'rU'
+
+
+def is_public_api(url):
+    return urlsplit(url).hostname == 'public.api.oncokb.org'
+
+
+def authorization_header(url):
+    if is_public_api(url):
+        return {}
+    return {'Authorization': 'Bearer %s' % oncokb_api_bearer_token}
 
 
 def setoncokbbaseurl(u):
@@ -267,6 +279,9 @@ def getOncokbInfo():
 
 
 def validate_oncokb_token():
+    if is_public_api(oncokb_api_url):
+        log.warning("The public OncoKB API excludes therapeutic data. Treatment levels will be NOT_EVALUATED.")
+        return
     if not oncokb_annotation_api_url.startswith(DEFAULT_ONCOKB_URL):
         log.warning(
             "OncoKB base url has been specified by the user that is different from the default www.oncokb.org. The token validation is skipped.")
@@ -355,7 +370,7 @@ def requests_retry_session(
 def makeoncokbpostrequest(url, body):
     headers = {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer %s' % oncokb_api_bearer_token
+        **authorization_header(url)
     }
     return requests_retry_session(allowed_methods=["POST"]).post(url, headers=headers,
                                                                  data=json.dumps(body, default=lambda o: o.__dict__),
@@ -365,7 +380,7 @@ def makeoncokbpostrequest(url, body):
 def makeoncokbgetrequest(url):
     headers = {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer %s' % oncokb_api_bearer_token
+        **authorization_header(url)
     }
     return requests_retry_session(allowed_methods=["HEAD", "GET"]).get(url, headers=headers, timeout=REQUEST_TIMEOUT)
 
@@ -729,9 +744,7 @@ def get_oncokb_annotation_column_headers(include_descriptions, genomic_change_an
 
     for level in sorted(levels):
         headers.append(level)
-    headers.append("HIGHEST_LEVEL")
-    headers.append("HIGHEST_SENSITIVE_LEVEL")
-    headers.append("HIGHEST_RESISTANCE_LEVEL")
+    headers.extend(TX_LEVEL_HEADERS)
     headers.append("TX_CITATIONS")
 
     for dx_level in dxLevels:
@@ -1556,6 +1569,7 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
     samplemutationswithprognosis = {}
     sample_tx_sensitive_count = {}
     sample_tx_resistance_count = {}
+    incomplete_therapy = set()
     samplealterationcount = {}
     for annotatedmutfile in annotatedmutfiles:
         with open(annotatedmutfile, DEFAULT_READ_FILE_MODE) as mutfile:
@@ -1576,6 +1590,7 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
             isample = geIndexOfHeader(headers, SAMPLE_HEADERS)
             # ONCOGENIC is absent from germline-only annotated files, and
             # PATHOGENIC (Germline) is absent from somatic-only ones
+            ihighest = geIndexOfHeader(headers, ['HIGHEST_LEVEL'])
             ioncogenic = geIndexOfHeader(headers, ['ONCOGENIC'])
             ipathogenic = geIndexOfHeader(headers, [PATHOGENIC_HEADER])
 
@@ -1591,6 +1606,9 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
                 row = padrow(row, ncols)
 
                 sample = row[isample]
+
+                if ihighest >= 0 and row[ihighest] == TX_NOT_EVALUATED:
+                    incomplete_therapy.add(sample)
 
                 oncogenic = ""
                 if ioncogenic != -1 and ioncogenic < len(row):
@@ -1726,7 +1744,9 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
             highest_resistance_level = ''
             highestdxlevel = ''
             highestpxlevel = ''
-            if sample in sampleleveltreatments:
+            if sample in incomplete_therapy:
+                highestlevel = highest_sensitive_level = highest_resistance_level = TX_NOT_EVALUATED
+            elif sample in sampleleveltreatments:
                 highestlevel = get_highest_tx_level(sampleleveltreatments[sample])
                 highest_sensitive_level = get_highest_tx_level(sampleleveltreatments[sample], TX_TYPE_SENSITIVE)
                 highest_resistance_level = get_highest_tx_level(sampleleveltreatments[sample], TX_TYPE_RESISTANCE)
@@ -1762,6 +1782,9 @@ def process_clinical_data(annotatedmutfiles, clinicalfile, outfile):
                 tx_sensitive_count = len(sample_tx_sensitive_count[sample].keys())
             if sample in sample_tx_resistance_count:
                 tx_resistance_count = len(sample_tx_resistance_count[sample].keys())
+
+            if sample in incomplete_therapy:
+                tx_sensitive_count = tx_resistance_count = 'NA'
 
             alterationcount = 0
             if sample in samplealterationcount:
@@ -2262,6 +2285,10 @@ def process_oncokb_annotation(annotation, include_descriptions, genomic_change_a
         if annotate_hotspot:
             ret.extend(['', ''])
         ret.append('False')
+        if is_public_api(oncokb_api_url):
+            columns = get_oncokb_annotation_column_headers(
+                include_descriptions, genomic_change_annotation, mutation_status, combined_mode)
+            ret.extend(TX_NOT_EVALUATED if k in TX_LEVEL_HEADERS else '' for k in columns[1:])
         return ret
 
     oncokbdata = {}
@@ -2393,9 +2420,12 @@ def process_oncokb_annotation(annotation, include_descriptions, genomic_change_a
         ret.append(','.join(oncokbdata['genomic_indicator']) if mutation_status == MutationStatus.GERMLINE else '')
     for level in sorted(levels):
         ret.append(','.join(oncokbdata[level]))
-    ret.append(get_highest_tx_level(oncokbdata))
-    ret.append(get_highest_tx_level(oncokbdata, TX_TYPE_SENSITIVE))
-    ret.append(get_highest_tx_level(oncokbdata, TX_TYPE_RESISTANCE))
+    if is_public_api(oncokb_api_url):
+        ret.extend([TX_NOT_EVALUATED] * len(TX_LEVEL_HEADERS))
+    else:
+        ret.append(get_highest_tx_level(oncokbdata))
+        ret.append(get_highest_tx_level(oncokbdata, TX_TYPE_SENSITIVE))
+        ret.append(get_highest_tx_level(oncokbdata, TX_TYPE_RESISTANCE))
     ret.append(';'.join(oncokbdata['tx_citations']))
 
     for dx_level in dxLevels:

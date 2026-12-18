@@ -25,7 +25,7 @@
 </details>
 
 # oncokb-annotator <a href="https://ascopubs.org/doi/full/10.1200/PO.17.00011"><img src="https://img.shields.io/badge/DOI-10.1200%2FPO.17.00011-1c75cd" /></a>
-API token required, please see [OncoKB™ API section](#oncokb-api) for more information
+The default server requires an API token. For public access see [OncoKB™ API section](#oncokb-api) for more information
 
 ## Status
 
@@ -153,7 +153,16 @@ We have implemented these changes for 2 reasons:
 
 
 ## OncoKB™ API
-When you run `MafAnnotator.py`, `FusionAnnotator.py` and `CnaAnnotator.py`, you need a token before accessing the OncoKB™ data via its web API. Please visit [OncoKB™ Data Access Page](https://www.oncokb.org/dataAccess) for more information about how to register an account and get an OncoKB™ API token.  
+
+### Public API without therapeutic data
+Pass `-u https://public.api.oncokb.org` to the MAF, CNA, fusion or structural variant annotator to use the [public endpoint](https://api.oncokb.org/oncokb-website/api). Omit `-b`. The client sends no token to this host.
+
+The public endpoint excludes therapeutic data. For its annotations, `HIGHEST_LEVEL`, `HIGHEST_SENSITIVE_LEVEL` and `HIGHEST_RESISTANCE_LEVEL` are `NOT_EVALUATED`. If any annotation for a sample has this marker, its clinical summary uses the same marker and reports `NA` for both therapeutic mutation counts. Evidence from other files remains in the individual level columns. The actionability plot flags incomplete data instead of computing a percentage.
+
+Previously generated files lack this marker. Reannotate public API inputs before combining them with other results. An empty treatment list alone cannot identify which endpoint supplied the data.
+
+### Default server
+The default OncoKB™ server requires a token. Please visit [OncoKB™ Data Access Page](https://www.oncokb.org/dataAccess) for more information about how to register an account and get an OncoKB™ API token.
 With the token listed under [OncoKB™ Account Settings Page](https://www.oncokb.org/account/settings), you could use it in the following format.
 ```
 python ${FILE_NAME.py} -i ${INPUT_FILE} -o ${OUTPUT_FILE} -b ${ONCOKB_API_TOKEN}
